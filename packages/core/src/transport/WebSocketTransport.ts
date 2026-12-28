@@ -39,7 +39,13 @@ export class WebSocketTransport implements Transport {
     });
 
     ws.addEventListener('message', (event) => {
-      const msg = JSON.parse(event.data) as ServerMessage;
+      let msg: ServerMessage;
+      try {
+        msg = JSON.parse(event.data) as ServerMessage;
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
       switch (msg.type) {
         case 'snapshot':
           this.events?.onSnapshot(msg.annotations);

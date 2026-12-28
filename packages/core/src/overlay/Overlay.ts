@@ -245,14 +245,15 @@ export class Overlay {
       const select = document.createElement('button');
       select.type = 'button';
       select.className = 'po-issue-select';
+      const commentCount = Array.isArray(annotation.comments) ? annotation.comments.length : 0;
       select.innerHTML = `
         <span class="po-issue-meta">
-          <span class="po-issue-type">${this.issueTypeLabel(annotation.type)}</span>
-          <span class="po-issue-status" data-resolved="${annotation.resolved}">${annotation.resolved ? 'Resolved' : 'Open'}</span>
+          <span class="po-issue-type">${escapeHtml(this.issueTypeLabel(annotation.type))}</span>
+          <span class="po-issue-status" data-resolved="${annotation.resolved === true}">${annotation.resolved === true ? 'Resolved' : 'Open'}</span>
         </span>
-        <strong>${escapeHtml(annotation.author.name)}</strong>
+        <strong>${escapeHtml(annotation.author?.name)}</strong>
         <span class="po-issue-message">${escapeHtml(annotation.message || 'No message yet')}</span>
-        <span class="po-issue-footer">${annotation.comments?.length ?? 0} comment${(annotation.comments?.length ?? 0) === 1 ? '' : 's'} · ${new Date(annotation.createdAt).toLocaleTimeString()}</span>
+        <span class="po-issue-footer">${commentCount} comment${commentCount === 1 ? '' : 's'} · ${escapeHtml(new Date(Number(annotation.createdAt)).toLocaleTimeString())}</span>
       `;
       select.addEventListener('click', () => {
         this.selectedAnnotationId = annotation.id;
@@ -282,7 +283,7 @@ export class Overlay {
       pen: 'Drawing',
       text: 'Text note',
     };
-    return labels[type];
+    return Object.prototype.hasOwnProperty.call(labels, type) ? labels[type] : 'Note';
   }
 
   // ---- Drawing gestures ----------------------------------------------
@@ -432,7 +433,7 @@ export class Overlay {
     this.data.delete(id);
     this.shapeEls.get(id)?.remove();
     this.shapeEls.delete(id);
-    this.popoverLayer.querySelector(`[data-popover-for="${id}"]`)?.remove();
+    this.popoverLayer.querySelector(`[data-popover-for="${CSS.escape(String(id))}"]`)?.remove();
     if (this.selectedAnnotationId === id) this.selectedAnnotationId = undefined;
     this.renderIssueList();
   }
@@ -584,7 +585,7 @@ export class Overlay {
 
     const head = document.createElement('div');
     head.className = 'po-popover-head';
-    head.innerHTML = `<span>${escapeHtml(annotation.author.name)} · ${annotation.author.role}</span><span>${new Date(annotation.createdAt).toLocaleTimeString()}</span>`;
+    head.innerHTML = `<span>${escapeHtml(annotation.author?.name)} · ${escapeHtml(annotation.author?.role)}</span><span>${escapeHtml(new Date(Number(annotation.createdAt)).toLocaleTimeString())}</span>`;
     box.appendChild(head);
 
     const textarea = document.createElement('textarea');
@@ -600,7 +601,7 @@ export class Overlay {
       annotation.comments.forEach((comment) => {
         const item = document.createElement('div');
         item.className = 'po-comment';
-        item.innerHTML = `<strong>${escapeHtml(comment.author.name)}</strong><span>${escapeHtml(comment.message)}</span>`;
+        item.innerHTML = `<strong>${escapeHtml(comment.author?.name)}</strong><span>${escapeHtml(comment.message)}</span>`;
         comments.appendChild(item);
       });
       box.appendChild(comments);

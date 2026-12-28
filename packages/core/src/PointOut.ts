@@ -4,6 +4,7 @@ import type { Transport } from './transport/Transport';
 import { WebSocketTransport } from './transport/WebSocketTransport';
 import { LocalTransport } from './transport/LocalTransport';
 import { createId } from './utils/id';
+import { sanitizeAnnotation, sanitizePatch } from './utils/sanitize';
 
 type Listener = (...args: unknown[]) => void;
 
@@ -45,30 +46,34 @@ export class PointOut {
     });
 
     this.transport.connect({
-      onSnapshot: (list) => {
+      onSnapshot: (raw) => {
+        const list = (Array.isArray(raw) ? raw : []).map(sanitizeAnnotation).filter((a): a is Annotation => a !== null);
         const forThisPage = list.filter((a) => a.page === this.page);
         this.annotations = new Map(forThisPage.map((a) => [a.id, a]));
         this.overlay.renderAll(forThisPage);
       },
-      onAdd: (a) => {
-        if (a.page !== this.page) return;
+      onAdd: (raw) => {
+        const a = sanitizeAnnotation(raw);
+        if (!a || a.page !== this.page) return;
         this.annotations.set(a.id, a);
         this.overlay.upsert(a);
         this.emit('annotation:add', a);
       },
-      onUpdate: (id, patch) => {
-        const a = this.annotations.get(id);
+      onUpdate: (id, rawPatch) => {
+        const a = typeof id === 'string' ? this.annotations.get(id) : undefined;
         if (!a) return;
-        Object.assign(a, patch);
+        Object.assign(a, sanitizePatch(rawPatch));
         this.overlay.upsert(a);
         this.emit('annotation:update', a);
       },
       onRemove: (id) => {
+        if (typeof id !== 'string') return;
         this.annotations.delete(id);
         this.overlay.remove(id);
         this.emit('annotation:remove', id);
       },
-      onVisibility: (enabled) => {
+      onVisibility: (raw) => {
+        const enabled = raw !== false;
         this.visible = enabled;
         this.overlay.setVisible(enabled);
         this.emit('visibility', enabled);

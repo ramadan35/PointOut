@@ -15,8 +15,8 @@ export function docSize(): { width: number; height: number } {
   };
 }
 
-export function escapeHtml(value: string): string {
+export function escapeHtml(value: unknown): string {
   const div = document.createElement('div');
-  div.textContent = value;
+  div.textContent = value == null ? '' : String(value);
   return div.innerHTML;
 }
