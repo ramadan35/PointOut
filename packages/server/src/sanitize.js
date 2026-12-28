@@ -8,6 +8,8 @@ const MAX_TEXT = 4000;
 const MAX_PAGE = 2048;
 const MAX_POINTS = 5000;
 const MAX_COMMENTS = 500;
+const MAX_ANCHOR_SEL = 1024;
+const MAX_ANCHOR_TEXT = 120;
 
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -29,6 +31,12 @@ function comments(v) {
     : undefined;
 }
 
+// The element a mark was drawn on (see the SDK's utils/anchor.ts). Only used as a selector and text by the SDK.
+function anchor(v) {
+  if (!isObj(v) || typeof v.sel !== 'string' || !v.sel || v.sel.length > MAX_ANCHOR_SEL) return undefined;
+  return { sel: v.sel, text: optStr(v.text, MAX_ANCHOR_TEXT), x: num(v.x), y: num(v.y), w: num(v.w), h: num(v.h), vw: num(v.vw), vh: num(v.vh) };
+}
+
 export function isValidId(id) {
   return typeof id === 'string' && ID_RE.test(id);
 }
@@ -47,6 +55,7 @@ export function sanitizeAnnotation(a) {
     height: optNum(a.height),
     points: points(a.points),
     coordinateSpace: a.coordinateSpace === 'document' ? 'document' : undefined,
+    anchor: anchor(a.anchor),
     color: typeof a.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(a.color) ? a.color : '#ff4d4f',
     message: optStr(a.message, MAX_TEXT),
     comments: comments(a.comments),

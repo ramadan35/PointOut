@@ -1,6 +1,7 @@
 import type { Annotation, PointOutUser, ToolType } from '../types';
 import { STYLES } from '../styles';
 import { docSize, escapeHtml, toPixels } from '../utils/geometry';
+import { createAnchor, findAnchor, isLive, placeAnnotation, type Placement } from '../utils/anchor';
 import wordmarkUrl from '../assets/pointout-wordmark.png?inline';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -19,7 +20,7 @@ const BRAND_MARK = `
 
 type Pt = { x: number; y: number };
 
-export type NewAnnotationInput = Pick<Annotation, 'type' | 'x' | 'y' | 'width' | 'height' | 'points' | 'coordinateSpace' | 'color' | 'message'>;
+export type NewAnnotationInput = Pick<Annotation, 'type' | 'x' | 'y' | 'width' | 'height' | 'points' | 'coordinateSpace' | 'anchor' | 'color' | 'message'>;
 
 export interface OverlayOptions {
   color: string;
@@ -70,6 +71,12 @@ export class Overlay {
   private data = new Map<string, Annotation>();
   private resizeObserver?: ResizeObserver;
   private selectedAnnotationId?: string;
+  /** Resolved anchor elements by annotation id; `at` is when a failed lookup may be retried. */
+  private readonly anchorEls = new Map<string, { el: Element | null; live: boolean; at: number }>();
+  private readonly liveIds = new Set<string>();
+  private frame = 0;
+  private frameAll = false;
+  private settleUntil = 0;
 
   constructor(private readonly opts: OverlayOptions) {
     this.color = opts.color;
@@ -356,6 +363,12 @@ export class Overlay {
   }
 
   private finishShape(type: Exclude<ToolType, 'pointer'>, geom: { x?: number; y?: number; width?: number; height?: number; points?: Pt[] }) {
+    let anchor: Annotation['anchor'];
+    try {
+      anchor = createAnchor(type, geom, this.host);
+    } catch {
+      anchor = undefined;
+    }
     const input: NewAnnotationInput = {
       type,
       color: this.color,
@@ -365,6 +378,7 @@ export class Overlay {
       width: geom.width,
       height: geom.height,
       points: geom.points,
+      anchor,
       message: undefined,
     };
     const annotation = this.opts.onCreate(input);
@@ -425,6 +439,7 @@ export class Overlay {
 
   upsert(annotation: Annotation) {
     this.data.set(annotation.id, annotation);
+    this.anchorEls.delete(annotation.id);
     this.renderOne(annotation);
     this.renderIssueList();
   }
@@ -433,6 +448,9 @@ export class Overlay {
     this.data.delete(id);
     this.shapeEls.get(id)?.remove();
     this.shapeEls.delete(id);
+    this.anchorEls.delete(id);
+    this.liveIds.delete(id);
+    this.svg.querySelector(`#${CSS.escape(`po-arrow-${id}`)}`)?.remove();
     this.popoverLayer.querySelector(`[data-popover-for="${CSS.escape(String(id))}"]`)?.remove();
     if (this.selectedAnnotationId === id) this.selectedAnnotationId = undefined;
     this.renderIssueList();
@@ -441,6 +459,7 @@ export class Overlay {
   renderAll(list: Annotation[]) {
     this.shapeEls.forEach((el) => el.remove());
     this.shapeEls.clear();
+    this.anchorEls.clear();
     this.data = new Map(list.map((a) => [a.id, a]));
     list.forEach((a) => this.renderOne(a));
     this.renderIssueList();
@@ -448,16 +467,19 @@ export class Overlay {
 
   private renderOne(annotation: Annotation) {
     this.shapeEls.get(annotation.id)?.remove();
-    const { width: dw, height: dh } = docSize();
+    const { geom, hidden, live } = this.place(annotation);
+    if (live) this.liveIds.add(annotation.id);
+    else this.liveIds.delete(annotation.id);
     const g = document.createElementNS(SVG_NS, 'g') as SVGGElement;
     g.setAttribute('class', 'po-shape');
     g.setAttribute('data-id', annotation.id);
     g.setAttribute('data-resolved', String(annotation.resolved));
     g.style.pointerEvents = 'auto';
     g.style.cursor = 'pointer';
+    if (hidden) g.style.display = 'none';
 
-    const px = this.toDocumentPixels(annotation, annotation.x ?? 0, dw);
-    const py = this.toDocumentPixels(annotation, annotation.y ?? 0, dh);
+    const px = geom.x ?? 0;
+    const py = geom.y ?? 0;
 
     switch (annotation.type) {
       case 'pin': {
@@ -483,8 +505,8 @@ export class Overlay {
         const rect = document.createElementNS(SVG_NS, 'rect');
         rect.setAttribute('x', String(px));
         rect.setAttribute('y', String(py));
-        rect.setAttribute('width', String(this.toDocumentPixels(annotation, annotation.width ?? 0, dw)));
-        rect.setAttribute('height', String(this.toDocumentPixels(annotation, annotation.height ?? 0, dh)));
+        rect.setAttribute('width', String(geom.width ?? 0));
+        rect.setAttribute('height', String(geom.height ?? 0));
         rect.setAttribute('rx', '6');
         rect.setAttribute('fill', withAlpha(annotation.color, 0.12));
         rect.setAttribute('stroke', annotation.color);
@@ -493,11 +515,9 @@ export class Overlay {
         break;
       }
       case 'arrow': {
-        const pts = (annotation.points ?? []).map((p) => ({
-          x: this.toDocumentPixels(annotation, p.x, dw),
-          y: this.toDocumentPixels(annotation, p.y, dh),
-        }));
+        const pts = geom.points ?? [];
         const markerId = `po-arrow-${annotation.id}`;
+        this.svg.querySelector(`#${CSS.escape(markerId)}`)?.remove();
         const marker = document.createElementNS(SVG_NS, 'marker');
         marker.setAttribute('id', markerId);
         marker.setAttribute('markerWidth', '10');
@@ -523,9 +543,7 @@ export class Overlay {
         break;
       }
       case 'pen': {
-        const points = (annotation.points ?? [])
-          .map((p) => `${this.toDocumentPixels(annotation, p.x, dw)},${this.toDocumentPixels(annotation, p.y, dh)}`)
-          .join(' ');
+        const points = (geom.points ?? []).map((p) => `${p.x},${p.y}`).join(' ');
         const poly = document.createElementNS(SVG_NS, 'polyline');
         poly.setAttribute('points', points);
         poly.setAttribute('fill', 'none');
@@ -570,10 +588,10 @@ export class Overlay {
 
   private openPopover(annotation: Annotation, isNew: boolean) {
     this.popoverLayer.querySelectorAll('.po-popover').forEach((el) => el.remove());
-    const { width: dw, height: dh } = docSize();
-    const anchor = annotation.points?.[0] ?? { x: annotation.x ?? 0, y: annotation.y ?? 0 };
-    const px = this.toDocumentPixels(annotation, anchor.x, dw);
-    const py = this.toDocumentPixels(annotation, anchor.y, dh);
+    const placed = this.place(annotation);
+    const { geom } = placed.hidden ? this.legacyPlacement(annotation) : placed;
+    const px = geom.points?.[0]?.x ?? geom.x ?? 0;
+    const py = geom.points?.[0]?.y ?? geom.y ?? 0;
 
     const canEdit = this.opts.user.role === 'developer' || annotation.author.name === this.opts.user.name;
     const canResolve = this.opts.user.role === 'developer';
@@ -706,11 +724,76 @@ export class Overlay {
     return annotation.coordinateSpace === 'document' ? value : toPixels(value, total);
   }
 
+  /** Where to draw an annotation now: on its anchor element when that is found, else at the stored position. */
+  private place(annotation: Annotation): Placement {
+    if (annotation.anchor) {
+      let hit = this.anchorEls.get(annotation.id);
+      const now = Date.now();
+      if (!hit || (hit.el ? !hit.el.isConnected : now >= hit.at)) {
+        // Before the page has rendered the element may not exist yet; retry a failed lookup after a second.
+        const el = findAnchor(annotation.anchor);
+        hit = { el, live: el ? isLive(el) : false, at: now + 1000 };
+        this.anchorEls.set(annotation.id, hit);
+      }
+      if (hit.el) return placeAnnotation(annotation, hit.el, hit.live);
+    }
+    return this.legacyPlacement(annotation);
+  }
+
+  private legacyPlacement(annotation: Annotation): Placement {
+    const { width: dw, height: dh } = docSize();
+    return {
+      geom: {
+        x: this.toDocumentPixels(annotation, annotation.x ?? 0, dw),
+        y: this.toDocumentPixels(annotation, annotation.y ?? 0, dh),
+        width: this.toDocumentPixels(annotation, annotation.width ?? 0, dw),
+        height: this.toDocumentPixels(annotation, annotation.height ?? 0, dh),
+        points: annotation.points?.map((p) => ({ x: this.toDocumentPixels(annotation, p.x, dw), y: this.toDocumentPixels(annotation, p.y, dh) })),
+      },
+      hidden: false,
+      live: false,
+    };
+  }
+
+  /** Re-places marks on the next frame: all of them, or only those anchored inside sticky/fixed content. */
+  private schedule(all: boolean) {
+    this.frameAll ||= all;
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      const ids = this.frameAll ? [...this.data.keys()] : [...this.liveIds];
+      this.frame = 0;
+      this.frameAll = false;
+      ids.forEach((id) => {
+        const a = this.data.get(id);
+        if (a) this.renderOne(a);
+      });
+      // Scroll-driven scenes keep easing after the last scroll event; follow them briefly.
+      if (Date.now() < this.settleUntil && this.liveIds.size) this.schedule(false);
+    });
+  }
+
   private observeResize() {
     const update = () => this.updateCanvasSize();
     window.addEventListener('resize', update);
     this.resizeObserver = new ResizeObserver(update);
     this.resizeObserver.observe(document.documentElement);
+    // Capturing on document also catches inner scrollers (carousels), whose scroll events do not bubble.
+    document.addEventListener(
+      'scroll',
+      () => {
+        if (!this.liveIds.size) return;
+        this.settleUntil = Date.now() + 500;
+        this.schedule(false);
+      },
+      { capture: true, passive: true },
+    );
+    // Anchors can appear or hide when the page animates (intros, carousels, flip cards), so re-place after each.
+    const settled = (e: Event) => {
+      const prop = (e as TransitionEvent).propertyName;
+      if (!prop || prop === 'opacity' || prop === 'transform' || prop === 'visibility') this.schedule(true);
+    };
+    document.addEventListener('transitionend', settled, true);
+    document.addEventListener('animationend', settled, true);
     update();
   }
 
@@ -727,6 +810,9 @@ export class Overlay {
   }
 
   destroy() {
+    cancelAnimationFrame(this.frame);
+    this.data.clear();
+    this.liveIds.clear();
     this.resizeObserver?.disconnect();
     this.host.remove();
   }

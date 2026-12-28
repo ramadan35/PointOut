@@ -1,4 +1,5 @@
-import type { Annotation, AnnotationComment, AnnotationType, Point, PointOutUser } from '../types';
+import type { Annotation, AnnotationAnchor, AnnotationComment, AnnotationType, Point, PointOutUser } from '../types';
+import { MAX_ANCHOR_SEL, MAX_ANCHOR_TEXT } from './anchor';
 
 // Everything arriving from the relay (or localStorage) is untrusted: anyone holding the
 // public token can send arbitrary JSON. Coerce it to the expected shape before rendering.
@@ -50,6 +51,21 @@ function sanitizeComments(v: unknown): AnnotationComment[] | undefined {
     .map((c) => ({ author: sanitizeUser(c.author), message: str(c.message, MAX_TEXT), createdAt: num(c.createdAt) }));
 }
 
+function sanitizeAnchor(v: unknown): AnnotationAnchor | undefined {
+  // Only ever passed to querySelector (in a try) and compared as text; never inserted into HTML.
+  if (!isObj(v) || typeof v.sel !== 'string' || !v.sel || v.sel.length > MAX_ANCHOR_SEL) return undefined;
+  return {
+    sel: v.sel,
+    text: optStr(v.text, MAX_ANCHOR_TEXT),
+    x: num(v.x),
+    y: num(v.y),
+    w: num(v.w),
+    h: num(v.h),
+    vw: num(v.vw),
+    vh: num(v.vh),
+  };
+}
+
 export function sanitizeAnnotation(v: unknown): Annotation | null {
   if (!isObj(v)) return null;
   const id = sanitizeId(v.id);
@@ -65,6 +81,7 @@ export function sanitizeAnnotation(v: unknown): Annotation | null {
     height: optNum(v.height),
     points: sanitizePoints(v.points),
     coordinateSpace: v.coordinateSpace === 'document' ? 'document' : undefined,
+    anchor: sanitizeAnchor(v.anchor),
     color: sanitizeColor(v.color),
     message: optStr(v.message, MAX_TEXT),
     comments: sanitizeComments(v.comments),

@@ -5,6 +5,7 @@ import { WebSocketTransport } from './transport/WebSocketTransport';
 import { LocalTransport } from './transport/LocalTransport';
 import { createId } from './utils/id';
 import { sanitizeAnnotation, sanitizePatch } from './utils/sanitize';
+import { createAnchor, findAnchor } from './utils/anchor';
 
 type Listener = (...args: unknown[]) => void;
 
@@ -14,6 +15,9 @@ type Listener = (...args: unknown[]) => void;
  * annotations in real time to everyone else viewing the same page.
  */
 export class PointOut {
+  /** Element-anchoring helpers, exposed for maintenance scripts that anchor previously stored notes. */
+  static readonly anchors = { create: createAnchor, find: findAnchor };
+
   private readonly config: PointOutConfig & { mode: 'server' | 'local'; color: string; startVisible: boolean };
   private readonly transport: Transport;
   private readonly overlay: Overlay;

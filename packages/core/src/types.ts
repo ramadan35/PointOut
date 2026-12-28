@@ -20,6 +20,18 @@ export interface AnnotationComment {
   createdAt: number;
 }
 
+/** The page element a mark was drawn on: a selector, its text, its document box at creation, and the author's viewport. */
+export interface AnnotationAnchor {
+  sel: string;
+  text?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vw: number;
+  vh: number;
+}
+
 /** A single mark left on the page. New annotations use document-pixel coordinates; annotations without `coordinateSpace` retain the legacy percentage format. */
 export interface Annotation {
   id: string;
@@ -31,6 +43,8 @@ export interface Annotation {
   height?: number;
   points?: Point[];
   coordinateSpace?: 'document';
+  /** When present (and the element is found), the mark is drawn relative to this element instead of at x/y/points. */
+  anchor?: AnnotationAnchor;
   color: string;
   message?: string;
   comments?: AnnotationComment[];
